@@ -79,6 +79,35 @@ void main() {
       });
     });
 
+    test('bounds scan and cell lookup return the same inclusive hits', () {
+      spatialHashing
+        ..set('edge', const Rect.fromLTRB(-25, -7, -19, -5))
+        ..set('empty', const Rect.fromLTWH(0, -10, 0, 8))
+        ..set('wide', const Rect.fromLTRB(-15, -14, -2, 1))
+        ..set('miss', const Rect.fromLTWH(2, 2, 1, 1))
+        ..set('corner', const Rect.fromLTWH(0, 3, 0, 0));
+      const area = Rect.fromLTRB(-19, -10, 0, 3);
+      final hits = unorderedEquals(['edge', 'empty', 'wide', 'corner']);
+
+      // The query covers six cells, more than the five indexed children.
+      expect(spatialHashing.query(area), hits);
+      spatialHashing.set('far', const Rect.fromLTWH(100, 100, 1, 1));
+      // At six indexed children the same query uses cell lookup.
+      expect(spatialHashing.query(area), hits);
+    });
+
+    test('handles a query whose cell count would overflow an int', () {
+      spatialHashing.set('origin', const Rect.fromLTWH(0, 0, 0, 0));
+      // Each axis spans 2^32 cells, so multiplying the spans wraps to zero.
+      const area = Rect.fromLTRB(
+        -21474836480,
+        -21474836480,
+        21474836470,
+        21474836470,
+      );
+      expect(spatialHashing.query(area), ['origin']);
+    });
+
     test('deduplicates an ID indexed in multiple cells', () {
       spatialHashing.set('wide', Rect.fromLTWH(-5, -5, 30, 30));
 

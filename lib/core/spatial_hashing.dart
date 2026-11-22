@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 typedef _CellKey = Point<int>;
+typedef _CellRange = ({int startX, int endX, int startY, int endY});
 
 /// Data structure for spatial hashing to get widgets to be built quickly
 /// based on their bounds in a 2D grid.
@@ -38,13 +39,16 @@ class SpatialHashing<T> {
         : bounds;
   }
 
-  // shortcut: huge bounds span many cells; add oversized indexing if needed.
-  Iterable<_CellKey> _cells(Rect bounds) sync* {
-    final startX = (bounds.left / cellSize.width).floor();
-    final endX = (bounds.right / cellSize.width).floor();
-    final startY = (bounds.top / cellSize.height).floor();
-    final endY = (bounds.bottom / cellSize.height).floor();
+  _CellRange _cellRange(Rect bounds) => (
+    startX: (bounds.left / cellSize.width).floor(),
+    endX: (bounds.right / cellSize.width).floor(),
+    startY: (bounds.top / cellSize.height).floor(),
+    endY: (bounds.bottom / cellSize.height).floor(),
+  );
 
+  // shortcut: huge child bounds span many cells; add oversized indexing if needed.
+  Iterable<_CellKey> _cells(_CellRange range) sync* {
+    final (:startX, :endX, :startY, :endY) = range;
     for (var x = startX; x <= endX; x++) {
       for (var y = startY; y <= endY; y++) {
         yield Point(x, y);
@@ -59,13 +63,13 @@ class SpatialHashing<T> {
     if (oldBounds != null) _removeFromCells(id, oldBounds);
 
     _boundsById[id] = newBounds;
-    for (final key in _cells(newBounds)) {
+    for (final key in _cells(_cellRange(newBounds))) {
       _cellMap.putIfAbsent(key, () => <T>{}).add(id);
     }
   }
 
   void _removeFromCells(T id, Rect bounds) {
-    for (final key in _cells(bounds)) {
+    for (final key in _cells(_cellRange(bounds))) {
       final ids = _cellMap[key];
       ids?.remove(id);
       if (ids?.isEmpty ?? false) _cellMap.remove(key);
@@ -77,21 +81,41 @@ class SpatialHashing<T> {
     if (bounds != null) _removeFromCells(id, bounds);
   }
 
+  // Compare the inclusive span without subtracting across the full int range.
+  static bool _spanExceeds(int start, int end, int limit) =>
+      start < 0 ? end >= start + limit : end - start >= limit;
+
+  static bool _intersects(Rect bounds, Rect area) =>
+      bounds.left <= area.right &&
+      bounds.right >= area.left &&
+      bounds.top <= area.bottom &&
+      bounds.bottom >= area.top;
+
   List<T> query(Rect area) {
     final queryBounds = _validatedBounds(area, 'area');
+    final range = _cellRange(queryBounds);
+    final count = _boundsById.length;
+    if (_spanExceeds(range.startX, range.endX, count) ||
+        _spanExceeds(
+          range.startY,
+          range.endY,
+          count ~/ (range.endX - range.startX + 1),
+        )) {
+      return [
+        for (final entry in _boundsById.entries)
+          if (_intersects(entry.value, queryBounds)) entry.key,
+      ];
+    }
+
     final seen = <T>{};
     final results = <T>[];
 
-    for (final key in _cells(queryBounds)) {
+    for (final key in _cells(range)) {
       final ids = _cellMap[key];
       if (ids == null) continue;
       for (final id in ids) {
         if (!seen.add(id)) continue;
-        final bounds = _boundsById[id]!;
-        if (bounds.left <= queryBounds.right &&
-            bounds.right >= queryBounds.left &&
-            bounds.top <= queryBounds.bottom &&
-            bounds.bottom >= queryBounds.top) {
+        if (_intersects(_boundsById[id]!, queryBounds)) {
           results.add(id);
         }
       }
