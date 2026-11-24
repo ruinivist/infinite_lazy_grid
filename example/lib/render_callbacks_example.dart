@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:infinite_lazy_grid/infinite_lazy_grid.dart';
+
 import 'widgets/fps.dart';
 
 class RenderCallbacksExample extends StatefulWidget {

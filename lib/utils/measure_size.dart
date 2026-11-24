@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 
 /// Utility to synchronously measure the size of a widget by building it offscreen in an Overlay.
 /// Only works for widgets with deterministic, constraint-based sizing (no async/layout dependencies).

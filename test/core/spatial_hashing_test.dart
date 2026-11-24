@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'dart:ui' show Rect, Size;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:infinite_lazy_grid/core/spatial_hashing.dart';
 

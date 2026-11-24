@@ -1,6 +1,5 @@
 import 'dart:math';
-
-import 'package:flutter/material.dart';
+import 'dart:ui' show Rect, Size;
 
 typedef _CellKey = Point<int>;
 typedef _CellRange = ({int startX, int endX, int startY, int endY});

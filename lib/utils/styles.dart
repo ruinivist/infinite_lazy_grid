@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 TextStyle monospaceStyle(BuildContext context) => TextStyle(
   color: Theme.of(context).colorScheme.onSurface,

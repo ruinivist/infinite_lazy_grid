@@ -1,5 +1,7 @@
-import 'package:flutter/material.dart';
 import 'dart:ui' as ui show FragmentProgram; // for runtime shader
+
+import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart' show Colors;
 
 /// Abstract definition for a [LazyCanvas] background.
 abstract class CanvasBackground {

@@ -4,12 +4,13 @@ version: 3.0.0
 homepage: https://github.com/ruinivist/infinite_lazy_grid
 
 environment:
-    sdk: ^3.8.1
-    flutter: ">=1.17.0"
+    sdk: ^3.13.0
+    flutter: ">=3.47.0"
 
 dependencies:
     flutter:
         sdk: flutter
+    material_ui: ^1.11.1
     uuid: ^4.5.1
 
 dev_dependencies:

@@ -1,6 +1,6 @@
 // Verifies immutable snapshots and atomic child updates.
 // Exercises the public controller and mounted Flutter child state.
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:infinite_lazy_grid/infinite_lazy_grid.dart';
 

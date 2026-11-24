@@ -2,7 +2,7 @@ import 'simple_example.dart';
 import './caching_test.dart';
 import './dynamic_widget_example.dart';
 import './render_callbacks_example.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 void main() {
   runApp(
