@@ -299,8 +299,7 @@ class _CanvasRenderObject extends MultiChildRenderObjectWidget {
       ..canvasBackground = canvasBackground
       ..gridSpaceOffset = gridSpaceOffset
       ..scale = scale
-      ..onCanvasSizeChange = onCanvasSizeChange
-      ..onChildSizeChange = onChildSizeChange;
+      ..updateSizeCallbacks(onCanvasSizeChange, onChildSizeChange);
   }
 }
 
@@ -340,17 +339,72 @@ class _CanvasRenderBox extends RenderBox
     }
   }
 
+  /// Records the next child list and applies position and rotation immediately
+  /// when the mounted children still match it. Otherwise, layout applies them
+  /// after Flutter updates the render children.
   set childInfos(List<ChildInfo> childInfos) {
-    // Child count is checked during layout, after the widget updates finish.
-    if (_childInfos != childInfos) {
-      _childInfos = childInfos;
+    final previous = _childInfos;
+    _childInfos = childInfos;
+
+    // A different child count means we can't update the current list by index.
+    if (childCount != childInfos.length ||
+        previous.length != childInfos.length) {
       markNeedsLayout();
+      return;
     }
+
+    // Check the old order and actual sizes before writing any transforms.
+    // The previous snapshot may still hold a size hint that layout corrected.
+    var child = firstChild;
+    for (var i = 0; i < childInfos.length; i++) {
+      final renderChild = child!;
+      if (previous[i].id != childInfos[i].id ||
+          !renderChild.hasSize ||
+          renderChild.size != childInfos[i].childSize) {
+        markNeedsLayout();
+        return;
+      }
+      child = childAfter(renderChild);
+    }
+
+    // With the same children in place, update the transforms without layout.
+    child = firstChild;
+    var transformChanged = false;
+    for (final info in childInfos) {
+      final data = child!.parentData! as _CanvasWidgetParentData;
+      if (data.offset != info.ssPosition || data.rotation != info.rotation) {
+        data.offset = info.ssPosition;
+        data.rotation = info.rotation;
+        transformChanged = true;
+      }
+      child = data.nextSibling;
+    }
+    if (transformChanged) _markNeedsTransformUpdate();
   }
 
   set scale(double scale) {
     if (_scale != scale) {
       _scale = scale;
+      // Zoom changes the transform, not the child's layout constraints.
+      _markNeedsTransformUpdate();
+    }
+  }
+
+  void _markNeedsTransformUpdate() {
+    markNeedsPaint();
+    // Accessibility bounds use the same transform as paint.
+    markNeedsSemanticsUpdate();
+  }
+
+  void updateSizeCallbacks(
+    Function canvasSizeChange,
+    Function childSizeChange,
+  ) {
+    if (onCanvasSizeChange != canvasSizeChange ||
+        onChildSizeChange != childSizeChange) {
+      onCanvasSizeChange = canvasSizeChange;
+      onChildSizeChange = childSizeChange;
+      // A replacement controller needs measurements even if nothing resized.
       markNeedsLayout();
     }
   }

@@ -60,6 +60,16 @@ class _RecordingController extends LazyCanvasController {
   }
 }
 
+class _LayoutRecordingController extends LazyCanvasController {
+  int layouts = 0;
+
+  @override
+  void onCanvasSizeChange(Size size) {
+    layouts++;
+    super.onCanvasSizeChange(size);
+  }
+}
+
 Future<void> _pumpCanvas(
   WidgetTester tester,
   LazyCanvasController controller, {
@@ -92,6 +102,53 @@ Future<void> _drag(
 }
 
 void main() {
+  testWidgets('pan and zoom update child geometry without layout', (
+    tester,
+  ) async {
+    final controller = _LayoutRecordingController();
+    const child = SizedBox(width: 50, height: 30);
+    final id = controller.addChild(const Offset(100, 100), child);
+    await _pumpCanvas(tester, controller);
+
+    final finder = find.byWidget(child);
+    final layouts = controller.layouts;
+    expect(tester.getTopLeft(finder), const Offset(100, 100));
+
+    controller.scrollBy(const Offset(20, 10));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(finder), const Offset(80, 90));
+    expect(controller.layouts, layouts);
+
+    controller.updateScalebyDelta(1, focalPoint: Offset.zero);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(finder), const Offset(160, 180));
+    expect(tester.getBottomRight(finder), const Offset(260, 240));
+    expect(controller.layouts, layouts);
+
+    controller.update(id, childSize: const Size(10, 10));
+    await tester.pump();
+    expect(controller.getInfo(id).childSize, const Size(50, 30));
+    controller.update(id, childSize: const Size(10, 10));
+    await tester.pumpAndSettle();
+    expect(controller.getInfo(id).childSize, const Size(50, 30));
+    expect(controller.layouts, greaterThan(layouts));
+  });
+
+  testWidgets('a replacement controller receives viewport size', (
+    tester,
+  ) async {
+    final original = _LayoutRecordingController();
+    final replacement = _LayoutRecordingController();
+    const child = SizedBox(width: 50, height: 30);
+    final id = replacement.addChild(const Offset(100, 100), child);
+    await _pumpCanvas(tester, original);
+    await _pumpCanvas(tester, replacement);
+
+    expect(replacement.canvasSize, original.canvasSize);
+    expect(replacement.getInfo(id).childSize, const Size(50, 30));
+    expect(find.byWidget(child), findsOneWidget);
+  });
+
   testWidgets('panning reuses clean child paint by default', (tester) async {
     final controller = LazyCanvasController(background: const NoBackground());
     final painter = _CountingPainter();
