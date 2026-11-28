@@ -90,6 +90,12 @@ class SpatialHashing<T> {
       bounds.top <= area.bottom &&
       bounds.bottom >= area.top;
 
+  /// Tests one indexed entry against an area, including edge contact.
+  bool intersects(T id, Rect area) {
+    final bounds = _boundsById[id];
+    return bounds != null && _intersects(bounds, area);
+  }
+
   List<T> query(Rect area) {
     final queryBounds = _validatedBounds(area, 'area');
     final range = _cellRange(queryBounds);

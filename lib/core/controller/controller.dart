@@ -44,8 +44,7 @@ class LazyCanvasController with ChangeNotifier {
   final bool useIdsFromArgs;
   OnWidgetEnteredRender? onWidgetEnteredRender;
   OnWidgetExitedRender? onWidgetExitedRender;
-  Set<CanvasChildId> _renderedWidgets =
-      {}; // to track which widgets are currently rendered
+  Map<CanvasChildId, _ChildInfo> _renderedWidgets = {};
   PointerDownEventListener? rawPointerDownListener;
   PointerMoveEventListener? rawPointerMoveListener;
   PointerUpEventListener? rawPointerUpListener;
@@ -61,6 +60,10 @@ class LazyCanvasController with ChangeNotifier {
   /// Minimum horizontal culling padding in logical screen pixels per side.
   final double minHorizontalBuildPadding;
 
+  /// Extra logical screen pixels per side before a mounted child is culled.
+  /// Zero uses the same bounds for mounting and unmounting.
+  final double unmountPadding;
+
   /// Minimum zoom scale, or null for no lower limit.
   final double? minScale;
 
@@ -75,6 +78,7 @@ class LazyCanvasController with ChangeNotifier {
     this.debug = false,
     this.buildExtentMultiplier = 2,
     this.minHorizontalBuildPadding = 200,
+    this.unmountPadding = 0,
     Size hashCellSize = const Size(100, 100),
     this.defaultAnimationDuration = const Duration(milliseconds: 300),
     this.inertiaEnabled = true,
@@ -96,6 +100,13 @@ class LazyCanvasController with ChangeNotifier {
       throw ArgumentError.value(
         minHorizontalBuildPadding,
         'minHorizontalBuildPadding',
+        'Must be finite and nonnegative',
+      );
+    }
+    if (!unmountPadding.isFinite || unmountPadding < 0) {
+      throw ArgumentError.value(
+        unmountPadding,
+        'unmountPadding',
         'Must be finite and nonnegative',
       );
     }
@@ -734,13 +745,18 @@ class LazyCanvasController with ChangeNotifier {
     _lastProcessedScale = _scale;
     _markDirty = false;
 
-    final idsToBuild = _childrenWithinBuildArea(_gsCenter, buildExtent);
+    final next = _childrenWithinBuildArea(_gsCenter, buildExtent);
 
     // do the needed callbacks
     if (onWidgetEnteredRender != null || onWidgetExitedRender != null) {
-      final newRenderedWidgets = idsToBuild.toSet();
-      final exitedWidgets = _renderedWidgets.difference(newRenderedWidgets);
-      final enteredWidgets = newRenderedWidgets.difference(_renderedWidgets);
+      final exitedWidgets = [
+        for (final id in _renderedWidgets.keys)
+          if (!next.containsKey(id)) id,
+      ];
+      final enteredWidgets = [
+        for (final id in next.keys)
+          if (!_renderedWidgets.containsKey(id)) id,
+      ];
 
       Future.microtask(() {
         if (_disposed) return;
@@ -753,12 +769,15 @@ class LazyCanvasController with ChangeNotifier {
         }
       });
     }
-    _renderedWidgets = idsToBuild.toSet();
+    _renderedWidgets = next;
 
-    return _lastRenderedWidgets = idsToBuild.map(getInfo).toList();
+    return _lastRenderedWidgets = next.keys.map(getInfo).toList();
   }
 
-  List<CanvasChildId> _childrenWithinBuildArea(Offset center, Offset extent) {
+  Map<CanvasChildId, _ChildInfo> _childrenWithinBuildArea(
+    Offset center,
+    Offset extent,
+  ) {
     Offset halfExtent = Offset(
       (extent.dx / 2).ceilToDouble(),
       (extent.dy / 2).ceilToDouble(),
@@ -769,9 +788,23 @@ class LazyCanvasController with ChangeNotifier {
       center.dx + halfExtent.dx,
       center.dy + halfExtent.dy,
     );
-    return _spatialHash.query(bounds)..sort(
+    final ids = _spatialHash.query(bounds);
+    if (unmountPadding > 0 && _renderedWidgets.isNotEmpty) {
+      final outerBounds = bounds.inflate(unmountPadding / _scale);
+      final discovered = ids.toSet();
+      for (final entry in _renderedWidgets.entries) {
+        final id = entry.key;
+        if (identical(_children[id], entry.value) &&
+            !discovered.contains(id) &&
+            _spatialHash.intersects(id, outerBounds)) {
+          ids.add(id);
+        }
+      }
+    }
+    ids.sort(
       (a, b) => _children[a]!.paintOrder.compareTo(_children[b]!.paintOrder),
     );
+    return {for (final id in ids) id: _children[id]!};
   }
 
   // ==================== Centering & Focus Functions ====================

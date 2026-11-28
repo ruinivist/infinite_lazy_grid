@@ -24,6 +24,82 @@ Future<void> pumpCanvas(
 }
 
 void main() {
+  test('unmount padding must be finite and nonnegative', () {
+    for (final padding in [double.nan, double.infinity, -1.0]) {
+      expect(
+        () => LazyCanvasController(unmountPadding: padding),
+        throwsArgumentError,
+      );
+    }
+  });
+
+  testWidgets('unmount padding retains state but does not mount new cards', (
+    tester,
+  ) async {
+    final events = <String>[];
+    final controller = LazyCanvasController(
+      buildExtentMultiplier: 1,
+      minHorizontalBuildPadding: 0,
+      unmountPadding: 64,
+      onWidgetEnteredRender: (id) => events.add('+$id'),
+      onWidgetExitedRender: (id) => events.add('-$id'),
+    );
+    addTearDown(controller.dispose);
+    controller.updateScalebyDelta(1, focalPoint: Offset.zero);
+
+    const card = Focus(child: SizedBox(width: 40, height: 40));
+    void addCard() {
+      controller.addChild(
+        const Offset(110, 20),
+        card,
+        id: 'card',
+        childSize: const Size(40, 40),
+      );
+    }
+
+    addCard();
+    final finder = find.byWidget(card);
+    await pumpCanvas(tester, controller);
+    expect(finder, findsNothing); // 20 screen pixels beyond the mount edge.
+    expect(events, isEmpty);
+
+    controller.scrollBy(const Offset(20, 0));
+    await tester.pumpAndSettle();
+    final state = tester.state(finder);
+    expect(events, ['+card']);
+
+    for (final dx in [-20.0, 20.0, -64.0]) {
+      controller.scrollBy(Offset(dx, 0));
+      await tester.pumpAndSettle();
+      expect(tester.state(finder), same(state));
+      expect(events, ['+card']);
+    }
+
+    controller.scrollBy(const Offset(-1, 0));
+    await tester.pumpAndSettle();
+    expect(finder, findsNothing);
+    expect(events, ['+card', '-card']);
+
+    controller.scrollBy(const Offset(1, 0));
+    await tester.pumpAndSettle();
+    expect(finder, findsNothing);
+    expect(events, ['+card', '-card']);
+
+    controller.scrollBy(const Offset(64, 0));
+    await tester.pumpAndSettle();
+    expect(tester.state(finder), isNot(same(state)));
+
+    controller.scrollBy(const Offset(-20, 0));
+    await tester.pumpAndSettle();
+    expect(finder, findsOneWidget);
+    controller.removeChild('card');
+    addCard();
+    await tester.pumpAndSettle();
+    expect(finder, findsNothing);
+    expect(events, ['+card', '-card', '+card', '-card']);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   test('horizontal padding validates and scales the complete build extent', () {
     for (final padding in [
       double.nan,

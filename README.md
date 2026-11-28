@@ -260,6 +260,8 @@ Children with unknown or empty sizes are discovered by their origin. A wide chil
 
 `minHorizontalBuildPadding` sets the minimum horizontal culling padding in logical screen pixels per side. It defaults to `200`, must be finite and nonnegative, and throws `ArgumentError` otherwise. Pass `minHorizontalBuildPadding: 0` to disable the minimum and use only `buildExtentMultiplier`.
 
+Set `unmountPadding: 64` to keep mounted children for an extra 64 logical screen pixels per side. New children still mount at the normal build boundary. This reduces repeated unmounts when you pan back and forth near that boundary, at the cost of keeping more offscreen children mounted and delaying their exit callbacks. The default is `0`; values must be finite and nonnegative.
+
 ## Example
 
 See `example/` directory (Simple Example, Build Counts Example, Widget State Updates Example, Render Callbacks Example).
