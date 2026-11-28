@@ -109,6 +109,61 @@ void main() {
       expect(spatialHashing.query(area), ['origin']);
     });
 
+    test('oversized bounds work in both query paths without duplicates', () {
+      spatialHashing
+        ..set('wide', const Rect.fromLTRB(-80, -40, 0, 40))
+        ..set('miss', const Rect.fromLTRB(-90, -40, -1, 40))
+        ..set('point', const Rect.fromLTWH(0, 5, 0, 0));
+      final hits = unorderedEquals(['wide', 'point']);
+
+      // Three cells, equal to the entry count; contact with x = 0 counts.
+      expect(spatialHashing.query(const Rect.fromLTRB(0, 5, 20, 5)), hits);
+      // Four cells; the bounds scan must also include the oversized entry.
+      expect(spatialHashing.query(const Rect.fromLTRB(0, 5, 30, 5)), hits);
+    });
+
+    test('updates and removes entries that move between index paths', () {
+      const small = Rect.fromLTRB(0, 0, 79, 79); // 64 cells
+      const large = Rect.fromLTRB(100, 0, 180, 79); // 72 cells
+      const smallQuery = Rect.fromLTWH(75, 75, 0, 0);
+      const largeQuery = Rect.fromLTWH(175, 75, 0, 0);
+
+      spatialHashing.set('card', small);
+      expect(spatialHashing.query(smallQuery), ['card']);
+      spatialHashing.set('card', large);
+      expect(spatialHashing.query(smallQuery), isEmpty);
+      expect(spatialHashing.query(largeQuery), ['card']);
+      spatialHashing.set('card', small);
+      expect(spatialHashing.query(smallQuery), ['card']);
+      expect(spatialHashing.query(largeQuery), isEmpty);
+      spatialHashing
+        ..set('card', large)
+        ..remove('card')
+        ..set('peer', small);
+      expect(spatialHashing.query(largeQuery), isEmpty);
+      spatialHashing
+        ..set('card', large)
+        ..clear()
+        ..set('peer', small);
+      expect(spatialHashing.query(largeQuery), isEmpty);
+      expect(spatialHashing.query(smallQuery), ['peer']);
+    });
+
+    test('inserts oversized bounds whose cell count would overflow an int', () {
+      spatialHashing.set(
+        'huge',
+        const Rect.fromLTRB(
+          -21474836480,
+          -21474836480,
+          21474836470,
+          21474836470,
+        ),
+      );
+      expect(spatialHashing.query(Rect.zero), ['huge']);
+      spatialHashing.remove('huge');
+      expect(spatialHashing.query(Rect.zero), isEmpty);
+    });
+
     test('deduplicates an ID indexed in multiple cells', () {
       spatialHashing.set('wide', Rect.fromLTWH(-5, -5, 30, 30));
 
