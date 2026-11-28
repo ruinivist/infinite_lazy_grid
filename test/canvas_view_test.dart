@@ -499,7 +499,7 @@ void main() {
     expect(controller.offset.dx, lessThan(afterTouch.dx));
   });
 
-  testWidgets('scrolls vertically and supports a replacement handler', (
+  testWidgets('scrolls on both axes and supports a replacement handler', (
     tester,
   ) async {
     final defaultController = LazyCanvasController();
@@ -507,11 +507,20 @@ void main() {
     await tester.sendEventToBinding(
       const PointerScrollEvent(
         position: Offset(200, 200),
+        scrollDelta: Offset(10, 0),
+      ),
+    );
+    await tester.pump();
+    expect(defaultController.offset, const Offset(10, 0));
+
+    await tester.sendEventToBinding(
+      const PointerScrollEvent(
+        position: Offset(200, 200),
         scrollDelta: Offset(20, 40),
       ),
     );
     await tester.pump();
-    expect(defaultController.offset, const Offset(0, 40));
+    expect(defaultController.offset, const Offset(30, 40));
 
     final controller = LazyCanvasController();
     Offset? receivedDelta;
@@ -536,8 +545,8 @@ void main() {
     );
     await tester.pump();
 
-    expect(receivedDelta, const Offset(0, 40));
-    expect(controller.offset, const Offset(0, 80));
+    expect(receivedDelta, const Offset(20, 40));
+    expect(controller.offset, const Offset(40, 80));
   });
 
   testWidgets('lets a nested scrollable consume wheel input', (tester) async {

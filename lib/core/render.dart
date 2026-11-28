@@ -95,14 +95,11 @@ class _LazyCanvasState extends State<LazyCanvas>
                 focalPoint: event.localPosition,
               );
             }
-          } else if (event.scrollDelta.dy != 0) {
+          } else if (event.scrollDelta != Offset.zero) {
             GestureBinding.instance.pointerSignalResolver.register(event, (
               event,
             ) {
-              final delta = Offset(
-                0,
-                (event as PointerScrollEvent).scrollDelta.dy,
-              );
+              final delta = (event as PointerScrollEvent).scrollDelta;
               final handler = widget.onPointerScroll;
               if (handler == null) {
                 widget.controller.scrollBy(delta);
