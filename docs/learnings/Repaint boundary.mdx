@@ -1,0 +1,34 @@
+---
+title: A note on repaint boundaries
+date: 28Nov26
+---
+
+Neon found this performance issue in my implementation, mentioning that I should use repaint boundaries. I had no idea about it so here we go...
+
+### A brief overview of how it gets to pixels
+
+Some primitives from `dart:ui` the core flutter framework written in cpp and exposed via dart as bindings
+
+- `Canvas`: just an interface for drawing which writes commands to a `PictureRecorder`
+- `Picture`: an immutable seq of draw instruction to gpu, made as the final product of a `PictureRecorder`
+- `PictureLayer` is the flutter level wrapper of a picture, there are other derived layers too
+- `Scene`: These layers above are composited into a `Scene` and sent to gpu
+
+- Widgets are "immutable" blueprints, they are fast but are really disposable. Think **immutable blueprint**.
+- "Element" is the persistent thing that flutter maintains internallty for you, you you update a widget a reconciler will then see the changes, do optimisations and then update the needed elements. Think **lifecyle and diffing**.
+- Then there is a render tree of render objects, they handle **layout ( contraints and sizes ) and paint ( coloring )**. Paint here is generating the gpu paint instructions rather an actually painting at this stage.
+- Layer Tree: handles the different `PictureLayer`s. Repaint boundary lives here.
+- Compositing: Layer tree is walked back to front to "overlay" and get the final scene
+- Rasterizing: Scene is sent to Impeller/Skia to turn those commands to actual pixels.
+
+### Repaint boundary
+
+High level: you can assume the app will by default just have the root repaint boundary. When a repaint is sent ( `markNeedsPaint` ), flutter walsk up the layer tree till it hits a repaint boundary ( here it will be root ) and calls paint for all of those.
+
+Does it have to do with layering then? No, flutter still merges the layers in the correct order.
+
+Why not put it everywhere? It's generously used by flutter's internal widgets, you can't put this everywhere since the separate layer cost starts to grow as well.
+
+### For grid
+
+You can ge generous, flutter's own listvieew and gridview by default wrap everything in a repaint boundary. If I assume that not too many widgets would be mounted, I can affort to have a repaint for those.

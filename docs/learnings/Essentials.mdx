@@ -1,0 +1,310 @@
+---
+title: Essentials
+date: 28Nov26
+---
+
+The essential bits and pieces that I use in this library and how it's all glued together.
+
+## title: Essentials
+
+date: 28Nov26
+
+The essential bits and pieces that power `infinite_lazy_grid` and how they are glued together.
+
+## 1. Custom `RenderBox`
+
+Neither of `Stack` or `InteractiveViewer` have natural support for an infinite canvas, specially culling optimisaation, so we make out own.
+
+`infinite_lazy_grid` splits the problem into four cooperating pieces:
+
+```
+  Pointer / Wheel / Pinch Events
+                │
+                ▼
+     ┌─────────────────────┐
+     │  LazyCanvas (Widget) │  Listener + RawGestureDetector + TickerProvider
+     └──────────┬──────────┘
+                │ pan / zoom / scroll / child updates
+                ▼
+     ┌─────────────────────┐      ┌──────────────────────┐
+     │ LazyCanvasController │─────▶│ SpatialHashing<Id>   │  2D grid culling
+     └──────────┬──────────┘      └──────────────────────┘
+                │ visible ChildInfo[] + camera (offset, scale)
+                ▼
+     ┌─────────────────────┐
+     │  _CanvasRenderBox   │  performLayout → paint (TransformLayers) → hitTest
+     └─────────────────────┘
+
+```
+
+Everything in the library flows through two invariants: **coordinate spaces** and **Flutter's 5-stage frame pipeline**.
+
+## 2. Coordinate Spaces & The Transform Matrix
+
+An infinite canvas lives in two coordinate systems (`lib/utils/conversions.dart`):
+
+- **Grid space (`gs`):** Infinite world coordinates (`Offset`s that can be negative or arbitrarily large). Every child's stored position `gsPosition` and every bounding box in `SpatialHashing` lives in grid space.
+
+- **Screen space (`ss`):** Logical pixels relative to the viewport's top-left corner `(0, 0)`. Pointer events and `RenderBox` paint offsets live in screen space.
+
+$$
+\mathbf{s} = k(\mathbf{g} - \mathbf{o}), \qquad \mathbf{g} = \frac{\mathbf{s}}{k} + \mathbf{o}
+$$
+
+_In code:_ `gsToSs` and `ssToGs` in `lib/utils/conversions.dart:4–11`.
+
+### Focal-Point Zoom
+
+Zooming from scale $k_1$ to $k_2$ around a screen-space focal point $\mathbf{f}_s$ requires the grid-space point $\mathbf{f}_g$ beneath the cursor to stay invariant before and after the zoom:
+
+$$
+\mathbf{f}_g = \frac{\mathbf{f}_s}{k_1} + \mathbf{o}_1 = \frac{\mathbf{f}_s}{k_2} + \mathbf{o}_2 \implies \mathbf{o}_2 = \mathbf{f}_g - \frac{\mathbf{f}_s}{k_2}
+$$
+
+_In code:_ `newGsTopLeftOnScaling` in `lib/utils/conversions.dart:13–23`.
+
+### Per-Child Rigid-Body Transform
+
+Each child is laid out at its unscaled, unrotated logical size $(w, h)$ with local center $\mathbf{c} = \left(\frac{w}{2}, \frac{h}{2}\right)$, screen-space unrotated top-left $\mathbf{p}$, scale $k$, and clockwise Z-rotation $\theta$. In homogeneous coordinates, the composite transform $M$ applies right-to-left:
+
+$$
+M = T(\mathbf{p}) \, S(k) \, T(\mathbf{c}) \, R_z(\theta) \, T(-\mathbf{c})
+$$
+
+Acting on a local child point $\mathbf{x}$, this evaluates to:
+
+$$
+\mathbf{x}' = \mathbf{p} + k\Big(\mathbf{c} + R_z(\theta)(\mathbf{x} - \mathbf{c})\Big)
+$$
+
+Because rotation $R_z(\theta)$ happens around the unscaled local center $\mathbf{c}$ _before_ uniform scaling $S(k)$ and screen translation $T(\mathbf{p})$, a child's internal layout (text wrapping, padding, scrolling) is invariant to zoom and rotation—it transforms strictly as a rigid body.
+
+_In code:_ `childTransform` in `lib/utils/conversions.dart:27–44`.
+
+## 3. Spatial Hashing & Viewport Culling
+
+Mounting 500 Flutter widgets offscreen wastes memory, build time, and layout time. `SpatialHashing<T>` (`lib/core/spatial_hashing.dart`) divides the infinite 2D plane into fixed-size cells (`cellSize`, defaulting to `100×100` grid units) keyed by integer `Point<int>(x, y)`:
+
+```
+startX: (bounds.left / cellSize.width).floor(),
+endX:   (bounds.right / cellSize.width).floor(),
+
+```
+
+- **Insert/Update (`set`):** Computes the cell range covered by the child's axis-aligned bounding box (for rotated children, the transformed `MatrixUtils.transformRect` AABB), removes the ID from its old cells, and inserts it into the new cells.
+
+- **Query (`query`):** Given the padded viewport rect (`buildExtent`, scaled by `buildExtentMultiplier` + `minHorizontalBuildPadding`), collects unique IDs across intersecting cells, filters by exact AABB intersection, and sorts by `paintOrder`.
+
+- **Zoom-out safety net (`_spanExceeds`):** If the user zooms way out so the viewport spans more cells than there are total items in the map, iterating empty hash cells would be slower than scanning the items directly. `SpatialHashing.query` detects this (using overflow-safe subtraction) and falls back to a direct linear scan over `_boundsById`.
+
+### Two Production Traps in Spatial Hashing
+
+1. **Oversized items:** With a `100×100` cell size, one `2000×2000` element touches **400 hash buckets** on every `set()`. The clean fix is an `_oversizedIds` set for any item spanning more than \~16 cells, checked directly during `query()` instead of flooding the grid map.
+
+2. **Cull thrashing (hysteresis):** If the mount boundary and unmount boundary are identical, small back-and-forth pans near a card's edge repeatedly dispose and rebuild heavy widgets (like a code editor). Using a slightly larger unmount rect than mount rect (e.g., mount at `1.5×`, unmount at `2.2×`) eliminates edge thrashing completely.
+
+## 4. Gesture Arbitration & Pointer Signals
+
+An infinite canvas has to coexist peacefully with interactive children (scroll views, text editors, drag handles). `LazyCanvas` (`lib/core/render.dart:70–143`) uses three distinct Flutter input mechanisms—each for a specific reason:
+
+### 1. `Listener` with `HitTestBehavior.translucent`
+
+`Listener` receives raw pointer events _without_ participating in Flutter's Gesture Arena. Setting `HitTestBehavior.translucent` means empty background space still receives pointer-down and scroll events, while children on top also receive them. This is also where `LazyCanvas` intercepts `PointerScaleEvent` (trackpad pinch) and `PointerScrollEvent` (mouse wheel / trackpad scroll).
+
+### 2. `GestureBinding.instance.pointerSignalResolver`
+
+Why not call `controller.scrollBy(delta)` directly inside `onPointerSignal`? Because if the cursor is hovering over a scrollable code block or Markdown card inside the canvas, **both** the child's `Scrollable` and `LazyCanvas`'s `Listener` receive the `PointerScrollEvent`.
+
+Flutter resolves pointer-signal conflicts via `pointerSignalResolver.register(event, callback)`: **the first widget to register (deepest child in hit-test order) wins, and outer ancestors' callbacks are dropped.** By registering `scrollBy` with `pointerSignalResolver`, scrollable children naturally consume wheel events when they can scroll, and the canvas only scrolls when nothing underneath claimed the event.
+
+### 3. Split `ScaleGestureRecognizer`s
+
+`RawGestureDetector` registers two custom subclasses of `ScaleGestureRecognizer`:
+
+- `_NonMouseScaleGestureRecognizer`: accepts touch and trackpad pan/zoom (`PointerPanZoomStartEvent`), explicitly rejecting mouse and stylus so stylus strokes aren't stolen by canvas panning.
+
+- `_MouseScaleGestureRecognizer`: accepts mouse drags _only_ when `event.buttons & mousePanButtons != 0` (e.g., middle-click or space+left-click), and returns `false` from `isPointerPanZoomAllowed` so it doesn't collide with trackpad pan/zoom.
+
+## 5. Flutter's 5-Stage Frame Pipeline (The Core Mental Model)
+
+Everything about Flutter canvas performance reduces to knowing **which stage** of the frame pipeline an interaction enters:
+
+```
+1. Build (Widget/Element) → 2. Layout (RenderBox) → 3. Paint (Picture) → 4. Composite (Layer Tree) → 5. Raster (GPU)
+
+```
+
+- **Stage 1 · Build:** `setState()` or `ListenableBuilder` marks an `Element` dirty. Flutter calls `build()`, diffs new immutable `Widget`s against old ones (`Widget.canUpdate`), and calls `updateRenderObject()` on any changed `RenderObjectWidget`.
+  - _Key trick:_ If `identical(oldWidget, newWidget)` is true (which happens when `LazyCanvasController` hands back the exact same `info.child` widget reference), Flutter stops walking down that child's Element subtree immediately.
+
+- **Stage 2 · Layout:** `markNeedsLayout()` runs `performLayout()`. Constraints flow down, sizes flow up, and the parent sets each child's `parentData.offset`.
+
+- **Stage 3 · Paint:** `markNeedsPaint()` walks up to the nearest `RepaintBoundary`, discards its recorded `Picture`, and re-executes `paint()` on every `RenderObject` inside that boundary.
+
+- **Stage 4 · Composite:** Flutter walks the `Layer` tree (`ClipRectLayer`, `TransformLayer`, `OffsetLayer`, `PictureLayer`) and hands it to the engine.
+
+- **Stage 5 · Raster:** Skia/Skwasm/Impeller rasterizes dirty layers and composites cached GPU textures using the 4×4 matrices in the `TransformLayer`s.
+
+**The golden rule of 120fps canvases:** _Enter the pipeline as far to the right as possible._
+
+- Child enters/leaves viewport → **Stage 1 (Build)**.
+
+- Child text wraps or resizes → **Stage 2 (Layout)** (for that child only).
+
+- Cursor blinks inside one card → **Stage 3 (Paint)** (isolated to that card).
+
+- Pan, zoom, or drag a card → **Stage 3 → 4 (Paint / Composite)** — zero Build, zero Layout.
+
+## 6. Inside `_CanvasRenderBox`: Lifecycle, Layout, Paint & Layers
+
+`_CanvasRenderBox` (`lib/core/render.dart:303–505`) extends `RenderBox` with two mixins:
+
+- `ContainerRenderObjectMixin<RenderBox, _CanvasWidgetParentData>`: gives you the doubly-linked child list (`firstChild`, `lastChild`, `childParentData.nextSibling`, `previousSibling`).
+
+- `RenderBoxContainerDefaultsMixin`: gives you default container helpers.
+
+### `setupParentData`
+
+Every child gets a `_CanvasWidgetParentData` extending `ContainerBoxParentData<RenderBox>`, which already has an `Offset offset` field plus our custom `id` and `rotation`. Storing `offset` and `rotation` in `parentData` keeps layout, paint, and hit-test reading from one source of truth.
+
+### `attach(PipelineOwner)` & `detach()` (Skipping Build & Layout)
+
+A `RenderBox` can subscribe directly to a `Listenable` without going through any `Widget` or `ListenableBuilder`. `infinite_lazy_grid` already uses this for `CanvasBackground.repaint` (`render.dart:355–380`):
+
+```
+@override
+void attach(PipelineOwner owner) {
+  super.attach(owner);
+  _canvasBackground.repaint?.addListener(_handleBackgroundRepaint);
+}
+
+void _handleBackgroundRepaint() => markNeedsPaint();
+
+```
+
+When `DotGridBackground` finishes asynchronously loading its GLSL fragment shader (`ui.FragmentProgram.fromAsset`), it bumps `_repaint.value++`, which calls `_CanvasRenderBox.markNeedsPaint()` directly—jumping straight to Stage 3 with zero widget rebuilds and zero `performLayout()`.
+
+The exact same pattern applies to **camera pan/zoom and child moves**: if the controller splits structural changes (`childrenListenable`, driving `ListenableBuilder`) from transform changes (`transformListenable`, observed in `_CanvasRenderBox.attach()` calling `markNeedsPaint()`), panning and dragging completely bypass Stages 1 and 2.
+
+> What all this is about is that we BYPASS the usual widget tree flow to directly do paint for some known things.
+
+### `performLayout()`
+
+```
+size = constraints.biggest;
+onCanvasSizeChange(size);
+
+RenderBox? child = firstChild;
+while (child != null) {
+  final data = child.parentData! as _CanvasWidgetParentData;
+  final info = _childInfos[index++];
+  data
+    ..offset = info.ssPosition
+    ..id = info.id
+    ..rotation = info.rotation;
+  child.layout(constraints.loosen(), parentUsesSize: true);
+  onChildSizeChange(data.id, child.size);
+  child = data.nextSibling;
+}
+
+```
+
+Two details matter here:
+
+1. `constraints.loosen()` sets `minWidth = 0, minHeight = 0` so children aren't forced to fill the whole viewport.
+
+2. `parentUsesSize: true` tells Flutter: _"if this child's size changes later, re-run my `performLayout()` too"_—which is how `onChildSizeChange` stays synchronously accurate for auto-height cards.
+
+### `paint()`: Why `pushTransform` Beats `canvas.translate`
+
+Inside `paint(PaintingContext context, Offset canvasStartOffset)`:
+
+```
+context.pushClipRect(needsCompositing, canvasStartOffset, Offset.zero & size, (
+  context,
+  _,
+) {
+  _canvasBackground.paint(context.canvas, canvasStartOffset, _gridSpaceOffset, _scale, size);
+
+  RenderBox? child = firstChild;
+  while (child != null) {
+    final transform = _transformFor(child);
+    context.pushTransform(needsCompositing, canvasStartOffset, transform, (
+      context,
+      offset,
+    ) {
+      context.paintChild(child!, offset);
+    });
+    child = (child.parentData! as _CanvasWidgetParentData).nextSibling;
+  }
+});
+
+```
+
+Why `context.pushTransform(needsCompositing, ...)` instead of `context.canvas.translate(...)`?
+
+- `canvas.translate` only modifies the draw matrix of the **current `PictureLayer`**. The moment a child contains a composited widget—like a `SingleChildScrollView`, a `RepaintBoundary`, or a `BackdropFilter`—that child creates its own separate layer in the Layer Tree, which ignores raw `canvas.translate` calls!
+
+- `context.pushTransform` inserts a real **`TransformLayer`** into the compositor's Layer Tree (whenever `needsCompositing` is true), so _both_ pictures and nested composited layers transform together on the GPU.
+
+- For the same reason, `context.pushClipRect(needsCompositing, ...)` inserts a `ClipRectLayer` so composited children don't bleed outside the canvas bounds.
+
+### `RepaintBoundary` & `LayerHandle<TransformLayer>`
+
+Flutter paints into **shared `PictureLayer`s**, not per-widget bitmaps. When `_CanvasRenderBox.markNeedsPaint()` runs:
+
+- **Without `RepaintBoundary` on each child:** `context.paintChild(child, offset)` calls `child.paint()` on _every_ visible child, re-recording every untouched card's text, borders, and paths into the parent `PictureLayer`. And in reverse, a blinking cursor inside one card bubbles `markNeedsPaint()` up to `_CanvasRenderBox`, repainting the whole canvas.
+
+- **With `RepaintBoundary` on each mounted child:** `child.isRepaintBoundary` is `true`. When `_CanvasRenderBox` repaints (e.g., to drag Card A), `paintChild` checks if Card B was marked dirty; since it wasn't, Flutter **skips `CardB.paint()` completely** and re-attaches Card B's existing `OffsetLayer` in O(1). Even Card A's pixels aren't re-recorded during a drag—the compositor just slides its cached layer via `TransformLayer`.
+
+If you go one step further and retain a `LayerHandle<TransformLayer>` (passing `oldLayer: handle.layer`, storing the returned layer, and setting `handle.layer = null` in `dispose()`), Flutter mutates the existing GPU layer node in place instead of allocating a fresh `TransformLayer` each frame. Hoisting camera `(offset, scale)` into one shared parent `TransformLayer` means panning/zooming mutates a single GPU matrix for the entire viewport.
+
+## 7. The Transform Triad Contract: `paint`, `hitTestChildren`, `applyPaintTransform`
+
+Whenever you apply custom transforms in a `RenderBox`, **three methods must agree on the exact same math**:
+
+1. **`paint()`** applies `_transformFor(child)` forward (child local → screen).
+
+2. **`hitTestChildren(BoxHitTestResult result, {required Offset position})`** walks children **backwards** (`lastChild` → `previousSibling`, i.e., front-to-back in z-order) and applies the **inverse** transform so screen clicks land in the child's local coordinate space:
+
+   ```
+   if (_scale == 1.0 && data.rotation == 0) {
+     // Fast path: avoids Matrix4 inversion
+     isHit = result.addWithPaintOffset(
+       offset: data.offset,
+       position: position,
+       hitTest: (result, transformed) => child!.hitTest(result, position: transformed),
+     );
+   } else {
+     isHit = result.addWithPaintTransform(
+       transform: _transformFor(child),
+       position: position,
+       hitTest: (result, transformed) => child!.hitTest(result, position: transformed),
+     );
+   }
+
+   ```
+
+3. **`applyPaintTransform(RenderObject child, Matrix4 transform)`** tells Flutter's framework where `child` sits on screen:
+
+   ```
+   @override
+   void applyPaintTransform(RenderObject child, Matrix4 transform) {
+     transform.multiply(_transformFor(child as RenderBox));
+   }
+
+   ```
+
+   This single 1-line override is what makes `OverlayPortal.overlayChildLayoutBuilder` (`layout.childPaintTransform`), `CompositedTransformTarget`, text selection handles, and `RenderBox.localToGlobal` work seamlessly on zoomed, panned, and rotated children. If you ever hoist camera pan/zoom into a parent `TransformLayer`, `applyPaintTransform` must multiply by _both_ the camera matrix and the child's local matrix—otherwise overlays and hit-tests drift immediately.
+
+## 8. Quick Reference: Where Each Responsibility Lives
+
+| Concern                  | Mechanism in `infinite_lazy_grid`                   | Invariant to Remember                                                             |
+| ------------------------ | --------------------------------------------------- | --------------------------------------------------------------------------------- |
+| **World ↔ Screen math**  | `gsToSs`, `ssToGs`, `newGsTopLeftOnScaling`         | Focal-point zoom keeps `gsFocalPoint` pinned under `ssFocalPoint`.                |
+| **Viewport culling**     | `SpatialHashing<CanvasChildId>`                     | Always index rotated AABBs; add oversized bucket + hysteresis to avoid churn.     |
+| **Nested scroll safety** | `GestureBinding.instance.pointerSignalResolver`     | Deepest scrollable child registers first and wins wheel events.                   |
+| **Auto-height children** | `performLayout()` with `parentUsesSize: true`       | Reports `child.size` synchronously; don't run `performLayout()` on pure pan/drag. |
+| **Composited children**  | `context.pushTransform(needsCompositing, ...)`      | Never replace with `canvas.translate`, or nested `SingleChildScrollView`s break.  |
+| **Paint isolation**      | `RepaintBoundary` per mounted child                 | Stops sibling repaints on drag/pan and stops cursor-blink bubbles.                |
+| **Overlays & clicks**    | `paint` + `hitTestChildren` + `applyPaintTransform` | All three must apply the exact same transform matrix.                             |
