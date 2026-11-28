@@ -794,9 +794,7 @@ class LazyCanvasController with ChangeNotifier {
     Duration? duration,
     bool animate = true,
   }) {
-    // if 2x scale you need to adjust lesser
-    final newGsTopLeft =
-        gsOffset + (canvasSize * (2 * scale)).bottomRight(Offset.zero);
+    final newGsTopLeft = gsOffset - _ssCenter / _scale;
     if (animate) {
       animateToOffsetAndScale(
         offset: newGsTopLeft,

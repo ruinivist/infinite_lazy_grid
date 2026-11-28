@@ -36,6 +36,21 @@ void expectCentered(LazyCanvasController controller, CanvasChildId id) {
 // ---------- Focus behavior ----------
 
 void main() {
+  testWidgets('centers a grid point without changing zoom', (tester) async {
+    final controller = LazyCanvasController();
+    const target = Offset(500, 600);
+    final id = controller.addChild(target, const SizedBox(width: 10, height: 10));
+    await pumpCanvas(tester, controller);
+    controller.updateScalebyDelta(1, focalPoint: Offset.zero);
+
+    controller.centerOnGridOffset(target, animate: false);
+
+    expect(controller.getInfo(id).ssPosition, const Offset(150, 100));
+    expect(controller.scale, 2);
+    await tester.pumpWidget(const SizedBox());
+    controller.dispose();
+  });
+
   testWidgets('fits the limiting dimension and respects horizontal margin', (
     tester,
   ) async {
