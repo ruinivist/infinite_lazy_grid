@@ -16,6 +16,12 @@ class LazyCanvas extends StatefulWidget {
   final LazyCanvasController controller;
   final int mousePanButtons;
 
+  /// Wraps each mounted child in a [RepaintBoundary].
+  ///
+  /// Set to false to manage boundaries yourself. Changing this on a mounted
+  /// canvas can reset child state.
+  final bool addRepaintBoundaries;
+
   /// Temporarily paints and targets this child above the document stack.
   /// Does not change controller order or remount keyed child state.
   final CanvasChildId? foregroundChildId;
@@ -29,6 +35,7 @@ class LazyCanvas extends StatefulWidget {
   const LazyCanvas({
     required this.controller,
     this.mousePanButtons = kPrimaryMouseButton,
+    this.addRepaintBoundaries = true,
     this.foregroundChildId,
     this.viewportBuilder,
     this.onPointerScroll,
@@ -165,7 +172,10 @@ class _LazyCanvasState extends State<LazyCanvas>
                   child: child,
                 );
               }
-              return Container(key: ValueKey<String>(info.id), child: child);
+              final key = ValueKey<String>(info.id);
+              return widget.addRepaintBoundaries
+                  ? RepaintBoundary(key: key, child: child)
+                  : KeyedSubtree(key: key, child: child);
             }).toList();
             Widget viewport = _CanvasRenderObject(
               childInfos: childrenWithPositions,

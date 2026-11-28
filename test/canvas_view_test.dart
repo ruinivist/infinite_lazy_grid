@@ -38,6 +38,16 @@ class TestBackground extends CanvasBackground {
   }
 }
 
+class _CountingPainter extends CustomPainter {
+  int paintCount = 0;
+
+  @override
+  void paint(Canvas canvas, Size size) => paintCount++;
+
+  @override
+  bool shouldRepaint(_CountingPainter oldDelegate) => false;
+}
+
 class _RecordingController extends LazyCanvasController {
   _RecordingController(this.events, {super.rawPointerDownListener});
 
@@ -82,6 +92,60 @@ Future<void> _drag(
 }
 
 void main() {
+  testWidgets('panning reuses clean child paint by default', (tester) async {
+    final controller = LazyCanvasController(background: const NoBackground());
+    final painter = _CountingPainter();
+    final child = CustomPaint(painter: painter, size: const Size(50, 50));
+    controller.addChild(const Offset(100, 100), child);
+    await _pumpCanvas(tester, controller);
+
+    final initialPosition = tester.getTopLeft(find.byWidget(child));
+    final initialPaintCount = painter.paintCount;
+    expect(initialPaintCount, greaterThan(0));
+
+    controller.scrollBy(const Offset(20, 0));
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.getTopLeft(find.byWidget(child)),
+      initialPosition - const Offset(20, 0),
+    );
+    expect(painter.paintCount, initialPaintCount);
+  });
+
+  testWidgets('opting out lets children set their own boundaries', (
+    tester,
+  ) async {
+    final controller = LazyCanvasController(background: const NoBackground());
+    final plain = _CountingPainter();
+    final isolated = _CountingPainter();
+    controller.addChild(
+      const Offset(100, 100),
+      CustomPaint(painter: plain, size: const Size(50, 50)),
+    );
+    controller.addChild(
+      const Offset(200, 100),
+      RepaintBoundary(
+        child: CustomPaint(painter: isolated, size: const Size(50, 50)),
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LazyCanvas(controller: controller, addRepaintBoundaries: false),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final plainBefore = plain.paintCount;
+    final isolatedBefore = isolated.paintCount;
+    expect(isolatedBefore, greaterThan(0));
+    controller.scrollBy(const Offset(20, 0));
+    await tester.pumpAndSettle();
+
+    expect(plain.paintCount, greaterThan(plainBefore));
+    expect(isolated.paintCount, isolatedBefore);
+  });
+
   testWidgets('clips composited children at a shifted and scaled viewport', (
     tester,
   ) async {
